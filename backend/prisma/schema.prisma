@@ -1,0 +1,68 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum PropertyStatus {
+  AVAILABLE
+  LEASED
+  INACTIVE
+}
+
+enum TenantStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum LeaseStatus {
+  PENDING
+  ACTIVE
+  ENDED
+  CANCELLED
+}
+
+model Property {
+  id           String         @id @default(cuid())
+  name         String         @unique
+  addressLine1 String
+  city         String
+  state        String
+  postalCode   String
+  status       PropertyStatus @default(AVAILABLE)
+  leases       Lease[]
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+}
+
+model Tenant {
+  id        String       @id @default(cuid())
+  firstName String
+  lastName  String
+  email     String       @unique
+  phone     String
+  status    TenantStatus @default(ACTIVE)
+  leases    Lease[]
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+}
+
+model Lease {
+  id          String      @id @default(cuid())
+  propertyId  String
+  tenantId    String
+  startDate   DateTime
+  endDate     DateTime
+  monthlyRent Int
+  status      LeaseStatus @default(PENDING)
+  property    Property    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  tenant      Tenant      @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+  createdAt   DateTime    @default(now())
+  updatedAt   DateTime    @updatedAt
+
+  @@index([propertyId, status])
+  @@index([tenantId])
+}

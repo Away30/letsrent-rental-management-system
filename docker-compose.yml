@@ -1,0 +1,43 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: rentals
+      POSTGRES_USER: rentals
+      POSTGRES_PASSWORD: rentals
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rentals -d rentals"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    ports:
+      - '5432:5432'
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+
+  backend:
+    build:
+      context: ./backend
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://rentals:rentals@postgres:5432/rentals?schema=public
+      PORT: 3001
+      CORS_ORIGIN: http://localhost:3000
+    ports:
+      - '3001:3001'
+
+  frontend:
+    build:
+      context: ./frontend
+    depends_on:
+      - backend
+    environment:
+      API_BASE_URL: http://backend:3001
+      NEXT_PUBLIC_API_BASE_URL: http://localhost:3001
+    ports:
+      - '3000:3000'
+
+volumes:
+  postgres-data:
