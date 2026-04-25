@@ -13,4 +13,4 @@ RUN npm run prisma:generate && npm run build
 
 ENV PORT=3001
 EXPOSE 3001
-CMD ["sh", "-c", "npx prisma db push && npm run prisma:seed && node dist/main.js"]
+CMD ["sh", "-c", "npx prisma db push && npm run prisma:seed && node dist/src/main.js"]
