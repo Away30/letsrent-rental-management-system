@@ -184,6 +184,12 @@ Manual workflow verification:
 - `CLOUD_SQL_CONNECTION_NAME`
 - `DATABASE_URL`
 
+Recommended additional secret:
+
+- `RUNTIME_SERVICE_ACCOUNT`
+  - Cloud Run runtime service account email
+  - helps avoid relying on the project's default compute service account for Cloud SQL access
+
 ## Notes on scope
 
 To keep the take-home focused, this version intentionally does not include:

@@ -20,9 +20,29 @@ jobs:
       FRONTEND_SERVICE: ${{ secrets.FRONTEND_SERVICE }}
       CLOUD_SQL_CONNECTION_NAME: ${{ secrets.CLOUD_SQL_CONNECTION_NAME }}
       DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      RUNTIME_SERVICE_ACCOUNT: ${{ secrets.RUNTIME_SERVICE_ACCOUNT }}
     steps:
       - name: Check out code
         uses: actions/checkout@v4
+
+      - name: Validate required deployment settings
+        run: |
+          required_vars=(
+            GCP_PROJECT_ID
+            GCP_REGION
+            GAR_REPOSITORY
+            BACKEND_SERVICE
+            FRONTEND_SERVICE
+            CLOUD_SQL_CONNECTION_NAME
+            DATABASE_URL
+          )
+
+          for var_name in "${required_vars[@]}"; do
+            if [ -z "${!var_name}" ]; then
+              echo "Missing required setting: $var_name"
+              exit 1
+            fi
+          done
 
       - name: Authenticate to Google Cloud
         uses: google-github-actions/auth@v2
@@ -32,8 +52,11 @@ jobs:
       - name: Set up gcloud
         uses: google-github-actions/setup-gcloud@v2
 
+      - name: Set active gcloud project
+        run: gcloud config set project "$GCP_PROJECT_ID"
+
       - name: Configure Docker auth
-        run: gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev"
+        run: gcloud auth configure-docker "$GCP_REGION-docker.pkg.dev" --quiet
 
       - name: Build and push backend image
         run: |
@@ -47,14 +70,55 @@ jobs:
 
       - name: Deploy backend to Cloud Run
         run: |
-          gcloud run deploy "$BACKEND_SERVICE"             --image "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/backend:$GITHUB_SHA"             --region "$GCP_REGION"             --platform managed             --allow-unauthenticated             --add-cloudsql-instances "$CLOUD_SQL_CONNECTION_NAME"             --set-env-vars "DATABASE_URL=$DATABASE_URL,CORS_ORIGIN=*"
+          backend_image="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/backend:$GITHUB_SHA"
+          deploy_args=(
+            --image "$backend_image"
+            --region "$GCP_REGION"
+            --project "$GCP_PROJECT_ID"
+            --platform managed
+            --allow-unauthenticated
+            --add-cloudsql-instances "$CLOUD_SQL_CONNECTION_NAME"
+            --set-env-vars "DATABASE_URL=$DATABASE_URL,CORS_ORIGIN=*"
+          )
+
+          # Explicit runtime identity avoids relying on the project's default compute service account.
+          if [ -n "$RUNTIME_SERVICE_ACCOUNT" ]; then
+            deploy_args+=(--service-account "$RUNTIME_SERVICE_ACCOUNT")
+          fi
+
+          gcloud run deploy "$BACKEND_SERVICE" "${deploy_args[@]}"
 
       - name: Fetch backend URL
         id: backend-url
         run: |
-          BACKEND_URL=$(gcloud run services describe "$BACKEND_SERVICE" --region "$GCP_REGION" --format='value(status.url)')
+          BACKEND_URL=$(gcloud run services describe "$BACKEND_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(status.url)')
           echo "backend_url=$BACKEND_URL" >> "$GITHUB_OUTPUT"
 
       - name: Deploy frontend to Cloud Run
         run: |
-          gcloud run deploy "$FRONTEND_SERVICE"             --image "$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/frontend:$GITHUB_SHA"             --region "$GCP_REGION"             --platform managed             --allow-unauthenticated             --set-env-vars "API_BASE_URL=${{ steps.backend-url.outputs.backend_url }},NEXT_PUBLIC_API_BASE_URL=${{ steps.backend-url.outputs.backend_url }}"
+          frontend_image="$GCP_REGION-docker.pkg.dev/$GCP_PROJECT_ID/$GAR_REPOSITORY/frontend:$GITHUB_SHA"
+          deploy_args=(
+            --image "$frontend_image"
+            --region "$GCP_REGION"
+            --project "$GCP_PROJECT_ID"
+            --platform managed
+            --allow-unauthenticated
+            --set-env-vars "API_BASE_URL=${{ steps.backend-url.outputs.backend_url }},NEXT_PUBLIC_API_BASE_URL=${{ steps.backend-url.outputs.backend_url }}"
+          )
+
+          if [ -n "$RUNTIME_SERVICE_ACCOUNT" ]; then
+            deploy_args+=(--service-account "$RUNTIME_SERVICE_ACCOUNT")
+          fi
+
+          gcloud run deploy "$FRONTEND_SERVICE" "${deploy_args[@]}"
+
+      - name: Fetch frontend URL
+        id: frontend-url
+        run: |
+          FRONTEND_URL=$(gcloud run services describe "$FRONTEND_SERVICE" --project "$GCP_PROJECT_ID" --region "$GCP_REGION" --format='value(status.url)')
+          echo "frontend_url=$FRONTEND_URL" >> "$GITHUB_OUTPUT"
+
+      - name: Verify staging deployment
+        run: |
+          curl --fail --retry 10 --retry-delay 5 "${{ steps.backend-url.outputs.backend_url }}/health"
+          curl --fail --retry 10 --retry-delay 5 "${{ steps.frontend-url.outputs.frontend_url }}/properties"
